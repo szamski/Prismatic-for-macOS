@@ -56,6 +56,8 @@ final class LEDController {
     /// Which speaker(s) the color picker and wallpaper swatches edit.
     var colorTarget: SpeakerSide = .both
     var updateMessage: String?
+    /// Why "Start with System" couldn't be turned on/off; shown in the menu footer.
+    var loginItemMessage: String?
 
     /// Launch-at-login state, backed by `SMAppService`.
     var launchAtLogin: Bool { didSet { applyLaunchAtLogin() } }
@@ -99,18 +101,45 @@ final class LEDController {
 
     private func applyLaunchAtLogin() {
         guard !isConfiguring, !isPreview else { return }
+        let service = SMAppService.mainApp
         do {
             if launchAtLogin {
-                try SMAppService.mainApp.register()
+                try service.register()
+                switch service.status {
+                case .enabled:
+                    loginItemMessage = nil
+                case .requiresApproval:
+                    loginItemMessage = "Allow Prismatic in System Settings → General → Login Items."
+                    SMAppService.openSystemSettingsLoginItems()
+                    syncLaunchAtLogin(to: false)
+                default:
+                    loginItemMessage = "macOS didn't enable the login item (status: \(Self.describe(service.status)))."
+                    syncLaunchAtLogin(to: false)
+                }
             } else {
-                try SMAppService.mainApp.unregister()
+                try service.unregister()
+                loginItemMessage = nil
             }
         } catch {
-            statusMessage = "Couldn't update login item: \(error.localizedDescription)"
-            // Reflect the real state back.
-            isConfiguring = true
-            launchAtLogin = (SMAppService.mainApp.status == .enabled)
-            isConfiguring = false
+            loginItemMessage = "Couldn't update login item: \(error.localizedDescription)"
+            syncLaunchAtLogin(to: service.status == .enabled)   // reflect the real state back
+        }
+    }
+
+    /// Sets the toggle without re-triggering `applyLaunchAtLogin`.
+    private func syncLaunchAtLogin(to value: Bool) {
+        isConfiguring = true
+        launchAtLogin = value
+        isConfiguring = false
+    }
+
+    private static func describe(_ status: SMAppService.Status) -> String {
+        switch status {
+        case .notRegistered: return "not registered"
+        case .enabled: return "enabled"
+        case .requiresApproval: return "needs approval"
+        case .notFound: return "not found"
+        @unknown default: return "unknown"
         }
     }
 

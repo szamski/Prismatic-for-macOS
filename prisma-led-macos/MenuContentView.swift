@@ -496,6 +496,15 @@ struct MenuContentView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 1) {
+            if let message = controller.loginItemMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
+            }
+
             if let message = controller.updateMessage {
                 Text(message)
                     .font(.caption)
