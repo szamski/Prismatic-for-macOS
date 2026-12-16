@@ -3,7 +3,7 @@
 //   swiftc -O tools/apex-gif/main.swift prisma-led-macos/ApexProController.swift \
 //     prisma-led-macos/ApexGifRenderer.swift prisma-led-macos/ApexEffects.swift prisma-led-macos/ApexGifPlayer.swift -o apex-gif
 //   ./apex-gif my.gif [--oled|--keys] [--fit fit|fill|stretch] [--no-dither] [--invert]
-//                     [--threshold 0.5] [--seconds 30] [--preview out.png]
+//                     [--threshold 0.5] [--gif-speed 1.0] [--seconds 30] [--preview out.png]
 //
 // --preview writes the converted first OLED frame (4x) as a PNG and exits without touching the keyboard.
 
@@ -26,6 +26,7 @@ if let f = value("--fit"), let fit = ApexFit(rawValue: f) { options.fit = fit }
 if flag("--no-dither") { options.dither = false }
 if flag("--invert") { options.invert = true }
 if let t = value("--threshold"), let d = Double(t) { options.threshold = d }
+let gifSpeed = value("--gif-speed").flatMap(Double.init) ?? 1.0
 let seconds = value("--seconds").flatMap(Double.init)
 let previewPath = value("--preview")
 let oledOnly = flag("--oled"), keysOnly = flag("--keys")
@@ -101,6 +102,7 @@ do {
     let device = ApexProController()
     try device.connect()
     let player = ApexGifPlayer(device: device)
+    player.setSpeed(gifSpeed)
     let done = DispatchSemaphore(value: 0)
     player.start(oled: useOLED ? anim.frames : nil, keys: useKeys ? .frames(anim.frames) : .none) { error in
         print("playback error: \(error.localizedDescription)"); done.signal()

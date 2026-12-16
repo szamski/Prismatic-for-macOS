@@ -15,6 +15,7 @@ nonisolated final class ApexGifPlayer: @unchecked Sendable {
     private var token = 0            // bumped on every start/stop; a loop exits when its token is stale
     private var thread: Thread?
     private var keySource: ApexKeySource = .none
+    private var speed = 1.0
 
     /// Animated effects are streamed at this rate; static ones are refreshed once a second.
     private static let effectInterval: TimeInterval = 1.0 / 30.0
@@ -68,6 +69,19 @@ nonisolated final class ApexGifPlayer: @unchecked Sendable {
         lock.lock(); keySource = keys; lock.unlock()
     }
 
+    /// GIF playback speed multiplier (1 = as authored). Takes effect immediately; effects have their own speed.
+    func setSpeed(_ value: Double) {
+        lock.lock(); speed = max(0.1, min(8, value)); lock.unlock()
+    }
+
+    private func currentSpeed() -> Double {
+        lock.lock(); defer { lock.unlock() }
+        return speed
+    }
+
+    /// Fastest GIF frame rate we'll push (50 fps) so very fast settings don't flood the keyboard.
+    private static let minGifInterval: TimeInterval = 0.02
+
     private func currentKeys() -> ApexKeySource {
         lock.lock(); defer { lock.unlock() }
         return keySource
@@ -98,7 +112,7 @@ nonisolated final class ApexGifPlayer: @unchecked Sendable {
                 if let oled, !oled.isEmpty, now >= oledDue {
                     let frame = oled[oledIndex]
                     try device.sendFeature(frame.oled)
-                    advance(&oledDue, by: frame.duration)
+                    advance(&oledDue, by: max(frame.duration / currentSpeed(), Self.minGifInterval))
                     oledIndex = (oledIndex + 1) % oled.count
                 }
                 switch currentKeys() {
@@ -113,7 +127,7 @@ nonisolated final class ApexGifPlayer: @unchecked Sendable {
                     if !frames.isEmpty, now >= keyDue {
                         let frame = frames[keyIndex]
                         try device.sendFeature(frame.keys)
-                        advance(&keyDue, by: frame.duration)
+                        advance(&keyDue, by: max(frame.duration / currentSpeed(), Self.minGifInterval))
                         keyIndex = (keyIndex + 1) % frames.count
                     }
                 }

@@ -456,6 +456,19 @@ struct MenuContentView: View {
                     .frame(width: 170)
                 }
 
+                HStack(spacing: 8) {
+                    Text("GIF speed")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 70, alignment: .leading)
+                    Slider(value: $apex.gifSpeed, in: 0.25...3)
+                    Button(String(format: "%.2g×", apex.gifSpeed)) { apex.gifSpeed = 1 }
+                        .buttonStyle(.plain)
+                        .font(.caption.monospacedDigit())
+                        .frame(width: 34, alignment: .trailing)
+                        .help("Reset to 1×")
+                }
+
                 if apex.useOLED {
                     HStack(spacing: 14) {
                         Toggle("Dither", isOn: $apex.render.dither)

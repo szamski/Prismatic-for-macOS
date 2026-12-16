@@ -10,6 +10,7 @@ private struct ApexSettings: Codable {
     var effect = ApexEffectSettings()
     var wasPlaying = false
     var render = ApexRenderOptions()
+    var gifSpeed: Double? = nil   // optional so settings saved before this existed still load
 }
 
 /// Drives the Apex Pro from the menu: key lighting effects, plus a GIF on the OLED and/or keys.
@@ -21,6 +22,8 @@ final class ApexGifController {
     var keyMode: ApexKeyMode = .colorShift { didSet { modeChanged() } }
     var effect = ApexEffectSettings() { didSet { effectChanged() } }
     var render = ApexRenderOptions() { didSet { settingsChanged(reprepare: true) } }
+    /// GIF playback speed multiplier (applies to the OLED and to GIF key mode), live while playing.
+    var gifSpeed = 1.0 { didSet { player.setSpeed(gifSpeed); persist() } }
     /// Which color stop the picker edits.
     var selectedStop = 0
 
@@ -50,6 +53,7 @@ final class ApexGifController {
         keyMode = s.keyMode
         effect = s.effect
         render = s.render
+        gifSpeed = s.gifSpeed ?? 1.0
         gifURL = s.gifPath.map { importGIF(URL(fileURLWithPath: $0)) }
         isConfiguring = false
         guard !isPreview else { return }
@@ -190,6 +194,7 @@ final class ApexGifController {
         if oledWasActive && oledFrames == nil { try? device.clearOLED() }
         oledWasActive = oledFrames != nil
 
+        player.setSpeed(gifSpeed)
         player.start(oled: oledFrames, keys: keySource()) { [weak self] error in
             Task { @MainActor in
                 self?.isPlaying = false
@@ -329,7 +334,7 @@ final class ApexGifController {
 
     private func persist() {
         guard !isConfiguring, !isPreview else { return }
-        let s = ApexSettings(gifPath: gifURL?.path, useOLED: useOLED, keyMode: keyMode, effect: effect, wasPlaying: isPlaying, render: render)
+        let s = ApexSettings(gifPath: gifURL?.path, useOLED: useOLED, keyMode: keyMode, effect: effect, wasPlaying: isPlaying, render: render, gifSpeed: gifSpeed)
         if let data = try? JSONEncoder().encode(s) { UserDefaults.standard.set(data, forKey: defaultsKey) }
     }
 
