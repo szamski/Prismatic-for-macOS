@@ -92,6 +92,12 @@ connected (toggle *Show Disconnected Devices* in the footer to always show it).
   adds *Direction* (right/left/down/up/outward/inward), *Size* and *Speed*; presets fill in the stops.
 - **GIF on OLED**: choose a GIF (it's copied to `~/Library/Application Support/Prismatic/GIFs`, so it keeps working if the original moves) with a live *GIF speed* slider (0.25×–3×) and *Fit* / *Dither* / *Invert* / *OLED level* (the preview shows
   the converted first frame). The GIF can also drive the key lighting (*Key lighting → GIF*).
+- **GIF frame rate**: author GIFs at **25 fps (40 ms per frame)** and **128×40**, white on black (the OLED is
+  1-bit; other sizes are scaled to fit). Playback is capped at 25 fps: frames closer than 40 ms are dropped
+  (the overall speed is kept), and while key lighting is also animating the OLED updates about 24×/s. The
+  *GIF speed* slider skips frames above 1× instead of writing faster. Frame delays of 10 ms or less are read
+  as 100 ms, like browsers do. The cap exists because OLED and key reports sent less than a few ms apart make
+  the OLED flash, so the player keeps them at least 15 ms apart.
 - **Play / Stop** — Stop returns the keyboard to its own profile. Quit **SteelSeries GG** first — it redraws the OLED
 and keys itself. Stopping (or quitting Prismatic) blanks the OLED and hands the keys back to the
 keyboard's own profile.

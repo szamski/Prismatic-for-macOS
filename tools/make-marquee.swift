@@ -9,6 +9,7 @@
 // The artwork is auto-cropped to its ink, scaled to --height pixels, then repeated with --gap
 // pixels between copies and shifted --step pixels per frame, so the loop has no seam.
 // Frames are pure black/white so Prismatic's dither setting doesn't make small text noisy.
+// --fps defaults to 25, the most Prismatic plays on the OLED (see the README's "GIF frame rate").
 
 import AppKit
 import ImageIO
