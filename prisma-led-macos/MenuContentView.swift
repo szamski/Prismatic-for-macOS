@@ -277,6 +277,19 @@ struct MenuContentView: View {
             }
             .padding(.top, 6)
 
+            if apex.ggRunning {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("SteelSeries GG is running. It also controls the keyboard and can override Prismatic or leave the lighting stuck. Quit GG first.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+            }
+
             apexKeyLighting
 
             Divider()

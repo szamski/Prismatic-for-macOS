@@ -27,6 +27,8 @@ final class ApexGifController {
     private(set) var isPlaying = false
     private(set) var isPreparing = false
     private(set) var isConnected = false
+    /// SteelSeries GG also drives the keyboard; running both can override Prismatic or leave the lighting stuck.
+    private(set) var ggRunning = false
     private(set) var message: String?
     /// First converted OLED frame, shown in the menu so thresholds can be tuned by eye.
     private(set) var preview: NSImage?
@@ -48,13 +50,14 @@ final class ApexGifController {
         keyMode = s.keyMode
         effect = s.effect
         render = s.render
-        gifURL = s.gifPath.map { URL(fileURLWithPath: $0) }
+        gifURL = s.gifPath.map { importGIF(URL(fileURLWithPath: $0)) }
         isConfiguring = false
         guard !isPreview else { return }
         // On quit, blank the OLED and hand the keys back to the keyboard's own profile.
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.shutdown() }
         }
+        ggRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.steelseries.SteelSeries-GG").isEmpty
         connect()
         startPolling()
         if gifURL != nil { prepare(thenPlay: s.wasPlaying) } else if s.wasPlaying { play() }
@@ -66,6 +69,7 @@ final class ApexGifController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
                 guard let self else { return }
+                self.ggRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.steelseries.SteelSeries-GG").isEmpty
                 guard !self.isConnected else { continue }
                 self.connect()
             }
@@ -125,7 +129,50 @@ final class ApexGifController {
         panel.message = "Choose a GIF for your Apex Pro"
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        gifURL = url   // re-prepares, and resumes if it was already playing
+        let previous = gifURL
+        let managed = importGIF(url)
+        gifURL = managed   // re-prepares, and resumes if it was already playing
+        // Don't let replaced copies pile up in Application Support.
+        if let previous, previous != managed, Self.isInLibrary(previous) { try? FileManager.default.removeItem(at: previous) }
+    }
+
+    // MARK: - GIF library
+
+    /// `~/Library/Application Support/Prismatic/GIFs` — chosen GIFs are copied here so they keep
+    /// working if the original is moved, renamed or deleted.
+    static var gifLibraryURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Prismatic/GIFs", isDirectory: true)
+    }
+
+    private static func isInLibrary(_ url: URL) -> Bool {
+        url.standardizedFileURL.deletingLastPathComponent().path == gifLibraryURL.standardizedFileURL.path
+    }
+
+    /// Copies `source` into the GIF library (reusing an identical copy, never overwriting a different
+    /// one) and returns the copy. Falls back to the original if it can't be copied.
+    func importGIF(_ source: URL) -> URL {
+        if Self.isInLibrary(source) { return source }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: source.path) else { return source }
+        do {
+            let dir = Self.gifLibraryURL
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let base = source.deletingPathExtension().lastPathComponent
+            let ext = source.pathExtension.isEmpty ? "gif" : source.pathExtension
+            var dest = dir.appendingPathComponent("\(base).\(ext)")
+            var n = 2
+            while fm.fileExists(atPath: dest.path) {
+                if fm.contentsEqual(atPath: source.path, andPath: dest.path) { return dest }
+                dest = dir.appendingPathComponent("\(base) \(n).\(ext)")
+                n += 1
+            }
+            try fm.copyItem(at: source, to: dest)
+            return dest
+        } catch {
+            message = "Couldn't copy the GIF into Application Support; using the original file."
+            return source
+        }
     }
 
     func togglePlayback() {

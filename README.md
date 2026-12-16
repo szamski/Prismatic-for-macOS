@@ -90,7 +90,7 @@ connected (toggle *Show Disconnected Devices* in the footer to always show it).
 - **Key lighting**: *Off*, *Single color*, *Breathe*, *ColorShift* or *GIF*. Picking one applies it
   immediately. Breathe/ColorShift take up to 6 color stops (edit with the inline picker); ColorShift
   adds *Direction* (right/left/down/up/outward/inward), *Size* and *Speed*; presets fill in the stops.
-- **GIF on OLED**: choose a GIF and tune *Fit* / *Dither* / *Invert* / *OLED level* (the preview shows
+- **GIF on OLED**: choose a GIF (it's copied to `~/Library/Application Support/Prismatic/GIFs`, so it keeps working if the original moves) and tune *Fit* / *Dither* / *Invert* / *OLED level* (the preview shows
   the converted first frame). The GIF can also drive the key lighting (*Key lighting → GIF*).
 - **Play / Stop** — Stop returns the keyboard to its own profile. Quit **SteelSeries GG** first — it redraws the OLED
 and keys itself. Stopping (or quitting Prismatic) blanks the OLED and hands the keys back to the
