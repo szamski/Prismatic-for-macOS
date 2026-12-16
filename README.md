@@ -36,6 +36,8 @@ palette straight from your wallpaper, dim, and toggle — all from the menu bar.
 - **Hardware brightness** and instant **on/off**
 - **Custom inline color picker** — works right inside the menu (no clunky system panels)
 - **No SteelSeries GG needed** — talks to the speakers directly over USB
+- **Apex Pro key effects** — Single color, Breathe and ColorShift (multi-color gradient with direction, size, speed) plus presets, like GG's Prism
+- **Apex Pro GIF player** — play any GIF on the keyboard's OLED and/or spread it across the per-key RGB (see [Apex Pro](#apex-pro-key-effects-and-gif-on-oled))
 - **Launch at login**, built-in **update check**, ~1 MB native SwiftUI app
 
 ## Why?
@@ -79,6 +81,45 @@ byte 2…: 4 × zone        each zone = [R, G, B, 0x01, 0x1E, brightness(0…10)
 The protocol was recovered from a USBPcap capture of SteelSeries GG. See
 [`ArenaUSBController.swift`](prisma-led-macos/ArenaUSBController.swift) for the
 implementation and [`tools/`](tools/) for the HID diagnostic scripts used during RE.
+
+## Apex Pro: key effects and GIF on OLED
+
+The menu has an **Apex Pro** section (VID:PID `0x1038:0x1610`), shown only while the keyboard is
+connected (toggle *Show Disconnected Devices* in the footer to always show it).
+
+- **Key lighting**: *Off*, *Single color*, *Breathe*, *ColorShift* or *GIF*. Picking one applies it
+  immediately. Breathe/ColorShift take up to 6 color stops (edit with the inline picker); ColorShift
+  adds *Direction* (right/left/down/up/outward/inward), *Size* and *Speed*; presets fill in the stops.
+- **GIF on OLED**: choose a GIF and tune *Fit* / *Dither* / *Invert* / *OLED level* (the preview shows
+  the converted first frame). The GIF can also drive the key lighting (*Key lighting → GIF*).
+- **Play / Stop** — Stop returns the keyboard to its own profile. Quit **SteelSeries GG** first — it redraws the OLED
+and keys itself. Stopping (or quitting Prismatic) blanks the OLED and hands the keys back to the
+keyboard's own profile.
+
+No app needed for a quick test:
+
+```sh
+swiftc -O tools/apex-gif/main.swift prisma-led-macos/ApexProController.swift \
+  prisma-led-macos/ApexGifRenderer.swift prisma-led-macos/ApexEffects.swift prisma-led-macos/ApexGifPlayer.swift -o apex-gif
+./apex-gif my.gif --fit fill --seconds 30     # --oled / --keys / --preview out.png also available
+./apex-gif --effect colorshift --preset neon  # also: single, breathe, off; --dir --size --speed --sample
+swift tools/apex-probe.swift                  # OLED border+diagonal test pattern, all keys blue
+```
+
+Wire format (UsagePage `0xFFC0`; HID **Feature** reports, no report ID, 642 bytes):
+
+```text
+OLED : [0x61][640 bytes][0x00]   128×40, 1 bit/pixel, row-major, MSB = leftmost pixel
+RGB  : [0x3A][count][ (keycode, R, G, B) × count ]   per-key; keycodes are USB HID usages
+back : Output report [0x3B, 0…] (64 bytes) returns lighting to the on-board profile
+```
+
+OLED format and orientation were verified on an Apex Pro; the RGB command follows OpenRGB's
+Apex driver. Code: [`ApexProController.swift`](prisma-led-macos/ApexProController.swift) (HID + wire
+format), [`ApexGifRenderer.swift`](prisma-led-macos/ApexGifRenderer.swift) (GIF → reports, key layout),
+[`ApexEffects.swift`](prisma-led-macos/ApexEffects.swift) (Single/Breathe/ColorShift engine + presets),
+[`ApexGifPlayer.swift`](prisma-led-macos/ApexGifPlayer.swift) (playback loop),
+[`ApexGifController.swift`](prisma-led-macos/ApexGifController.swift) (menu state).
 
 ## Build from source
 

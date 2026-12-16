@@ -57,7 +57,7 @@ final class ArenaUSBController {
     private static let reportID: CFIndex = 0x06
     private static let reportLength = 64
 
-    private let manager: IOHIDManager
+    private var manager: IOHIDManager
     private var device: IOHIDDevice?
 
     init() {
@@ -69,6 +69,9 @@ final class ArenaUSBController {
     /// Finds and opens the Arena 7 vendor interface. Throws on failure.
     func connect() throws {
         if device != nil { return }
+        // A manager that isn't attached to a run loop never sees later hot-plugs, so use a fresh one per attempt.
+        IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         IOHIDManagerSetDeviceMatching(manager, nil)
         _ = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
 

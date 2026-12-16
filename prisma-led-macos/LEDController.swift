@@ -77,6 +77,7 @@ final class LEDController {
         launchAtLogin = isPreview ? false : (SMAppService.mainApp.status == .enabled)
         isConfiguring = false
         connect()
+        if !isPreview { startPolling() }
     }
 
     // MARK: - Color target
@@ -149,6 +150,22 @@ final class LEDController {
     }
 
     func reconnect() { connect() }
+
+    /// Picks up the speakers if they're plugged in after launch (no UI flicker).
+    private func startPolling() {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self else { return }
+                guard self.status == .disconnected else { continue }
+                if (try? self.controller.connect()) != nil {
+                    self.status = .connected
+                    self.statusMessage = nil
+                    self.pushColors()
+                }
+            }
+        }
+    }
 
     // MARK: - Mutations
 
