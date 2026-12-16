@@ -79,9 +79,6 @@ nonisolated final class ApexGifPlayer: @unchecked Sendable {
         return speed
     }
 
-    /// Fastest GIF frame rate we'll push (50 fps) so very fast settings don't flood the keyboard.
-    private static let minGifInterval: TimeInterval = 0.02
-
     private func currentKeys() -> ApexKeySource {
         lock.lock(); defer { lock.unlock() }
         return keySource
@@ -92,43 +89,76 @@ nonisolated final class ApexGifPlayer: @unchecked Sendable {
         return self.token == token
     }
 
+    /// Minimum time between an OLED write and a key write (either order). Key and OLED reports that
+    /// land close together make the Apex Pro's OLED flash/glitch. Sweeping the gap on real hardware
+    /// (25 Hz OLED + 25 Hz keys, watched by eye): artifacts when the OLED frame was written within a
+    /// few ms of a key write in either order; clean with keys 8 ms or more after the OLED frame, and
+    /// with the OLED frame 4 ms or more after the keys. 15 ms in both directions leaves wide margin.
+    private static let crossWriteGap: TimeInterval = 0.015
+
+    /// With keys streaming too, the OLED is held to 25 fps so there is room between its writes for
+    /// key writes (it needs 2 × 15 ms). Faster GIF speeds skip frames instead of writing faster.
+    private static let oledIntervalWithKeys: TimeInterval = 0.04
+    private static let oledIntervalAlone: TimeInterval = 0.02
+
     private func run(
         oled: [ApexPreparedAnimation.Frame]?, token: Int,
         onError: @Sendable (Error) -> Void
     ) {
-        let start = Date()
-        var oledIndex = 0, keyIndex = 0
-        var oledDue = start, keyDue = start
+        let gap = Self.crossWriteGap
+        let oledTimeline = (oled?.isEmpty ?? true) ? nil : oled.map(Timeline.init)
+        var keyTimeline: Timeline?
+        if case .frames(let frames) = currentKeys(), !frames.isEmpty { keyTimeline = Timeline(frames) }
 
-        func advance(_ due: inout Date, by duration: TimeInterval) {
-            due += duration
-            // If we fell behind (slow USB), resync rather than racing to catch up.
-            if due.timeIntervalSinceNow < -0.25 { due = Date() }
-        }
+        let start = Date()
+        var oledDue = start, keyDue = start
+        var lastOLED = Date.distantPast, lastKey = Date.distantPast
+        var gifPosition = 0.0          // seconds into the looping GIF, advanced by wall time × speed
+        var lastClock = start
 
         while isCurrent(token) {
             let now = Date()
+            gifPosition += now.timeIntervalSince(lastClock) * currentSpeed()
+            lastClock = now
+            let source = currentKeys()
+            var keysActive = true
+            if case .none = source { keysActive = false; keyDue = .distantFuture }
+
             do {
-                if let oled, !oled.isEmpty, now >= oledDue {
-                    let frame = oled[oledIndex]
-                    try device.sendFeature(frame.oled)
-                    advance(&oledDue, by: max(frame.duration / currentSpeed(), Self.minGifInterval))
-                    oledIndex = (oledIndex + 1) % oled.count
+                // OLED: due, and not right after a key write.
+                if let oled, let timeline = oledTimeline, now >= oledDue, now.timeIntervalSince(lastKey) >= gap {
+                    let place = timeline.locate(gifPosition)
+                    try device.sendFeature(oled[place.index].oled)
+                    lastOLED = now
+                    let floor = keysActive ? Self.oledIntervalWithKeys : Self.oledIntervalAlone
+                    oledDue = now.addingTimeInterval(max(place.untilNext / currentSpeed(), floor))
                 }
-                switch currentKeys() {
-                case .none:
-                    keyDue = .distantFuture
-                case .effect(let engine):
-                    if now >= keyDue {
-                        try device.sendFeature(engine.report(at: now.timeIntervalSince(start)))
-                        advance(&keyDue, by: engine.isAnimated ? Self.effectInterval : Self.staticRefresh)
-                    }
-                case .frames(let frames):
-                    if !frames.isEmpty, now >= keyDue {
-                        let frame = frames[keyIndex]
-                        try device.sendFeature(frame.keys)
-                        advance(&keyDue, by: max(frame.duration / currentSpeed(), Self.minGifInterval))
-                        keyIndex = (keyIndex + 1) % frames.count
+
+                // Keys: due, not right after an OLED write, and not right before the next one
+                // (a skipped update is fine — effects are time-based and GIF key frames are short).
+                if keysActive, now >= keyDue {
+                    if oledTimeline != nil && oledDue.timeIntervalSince(now) < gap {
+                        keyDue = max(keyDue, oledDue.addingTimeInterval(gap))
+                    } else if now.timeIntervalSince(lastOLED) >= gap {
+                        switch source {
+                        case .none:
+                            break
+                        case .effect(let engine):
+                            try device.sendFeature(engine.report(at: now.timeIntervalSince(start)))
+                            lastKey = now
+                            keyDue += engine.isAnimated ? Self.effectInterval : Self.staticRefresh
+                            if keyDue.timeIntervalSinceNow < -0.25 { keyDue = Date() }   // fell behind: resync
+                        case .frames(let frames):
+                            if let timeline = keyTimeline, !frames.isEmpty {
+                                let place = timeline.locate(gifPosition)
+                                try device.sendFeature(frames[place.index].keys)
+                                lastKey = now
+                                let floor = oledTimeline != nil ? Self.oledIntervalWithKeys : Self.oledIntervalAlone
+                                keyDue = now.addingTimeInterval(max(place.untilNext / currentSpeed(), floor))
+                            } else {
+                                keyDue = .distantFuture
+                            }
+                        }
                     }
                 }
             } catch {
@@ -138,9 +168,38 @@ nonisolated final class ApexGifPlayer: @unchecked Sendable {
                 }
                 return
             }
-            let next = min(oled == nil ? .distantFuture : oledDue, keyDue)
-            let wait = next.timeIntervalSinceNow
-            if wait > 0 { Thread.sleep(forTimeInterval: min(wait, 0.25)) }
+
+            // Sleep until the earliest moment either stream is allowed to write again.
+            let oledReady = oledTimeline != nil ? max(oledDue, lastKey.addingTimeInterval(gap)) : Date.distantFuture
+            let keyReady = max(keyDue, lastOLED.addingTimeInterval(gap))
+            let wait = min(oledReady, keyReady).timeIntervalSinceNow
+            Thread.sleep(forTimeInterval: min(max(wait, 0.001), 0.25))
         }
+    }
+}
+
+/// Start times of a looping animation's frames, to pick the frame for a position in the loop.
+nonisolated private struct Timeline {
+    let starts: [TimeInterval]
+    let total: TimeInterval
+
+    init(_ frames: [ApexPreparedAnimation.Frame]) {
+        var t = 0.0
+        var s: [TimeInterval] = []
+        for f in frames { s.append(t); t += max(f.duration, 0.001) }
+        starts = s
+        total = t
+    }
+
+    /// The frame showing at `position` (seconds into the loop) and how long until the next one starts.
+    func locate(_ position: TimeInterval) -> (index: Int, untilNext: TimeInterval) {
+        let p = position.truncatingRemainder(dividingBy: total)
+        var lo = 0, hi = starts.count - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if starts[mid] <= p { lo = mid } else { hi = mid - 1 }
+        }
+        let end = lo + 1 < starts.count ? starts[lo + 1] : total
+        return (lo, max(end - p, 0.001))
     }
 }
