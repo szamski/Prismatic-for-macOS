@@ -2,6 +2,9 @@ import SwiftUI
 import Observation
 import AppKit
 import UniformTypeIdentifiers
+import os
+
+private let apexLog = Logger(subsystem: "2.szamowski.prismledmacos", category: "apex")
 
 private struct ApexSettings: Codable {
     var gifPath: String?
@@ -73,8 +76,9 @@ final class ApexGifController {
     private func startPolling() {
         Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3))
                 guard let self else { return }
+                // Check faster while waiting for the keyboard to come back.
+                try? await Task.sleep(for: .seconds(self.isConnected ? 3 : 1))
                 self.ggRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.steelseries.SteelSeries-GG").isEmpty
                 if self.isConnected {
                     // A write error catches an unplug while playing; this catches it while idle.
@@ -82,7 +86,11 @@ final class ApexGifController {
                     continue
                 }
                 self.connect()
-                if self.isConnected && self.resumeOnReconnect { self.resumeOnReconnect = false; self.play() }
+                if self.isConnected && self.resumeOnReconnect {
+                    apexLog.notice("keyboard back; resuming playback")
+                    self.resumeOnReconnect = false
+                    self.play()
+                }
             }
         }
     }
@@ -205,9 +213,14 @@ final class ApexGifController {
         player.start(oled: oledFrames, keys: keySource()) { [weak self] error in
             Task { @MainActor in
                 guard let self else { return }
+                apexLog.error("playback write failed: \(error.localizedDescription, privacy: .public)")
                 self.isPlaying = false
-                self.isConnected = self.device.isConnected
-                if !self.isConnected { self.resumeOnReconnect = true }
+                // Any failed write means the connection isn't usable (just unplugged, or replugged
+                // but not ready yet). Drop it so the poll reopens it and restarts playback, retrying
+                // every second, instead of sitting "connected" with nothing playing.
+                self.device.disconnect()
+                self.isConnected = false
+                self.resumeOnReconnect = true
                 self.message = error.localizedDescription
             }
         }
