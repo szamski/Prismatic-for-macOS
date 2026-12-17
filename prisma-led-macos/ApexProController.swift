@@ -10,6 +10,8 @@ nonisolated enum ApexError: LocalizedError {
     case notFound
     case openFailed(Int32)
     case writeFailed(Int32)
+    /// The keyboard was unplugged (or powered off) while connected.
+    case disconnected
 
     var errorDescription: String? {
         switch self {
@@ -17,6 +19,8 @@ nonisolated enum ApexError: LocalizedError {
             return "Apex Pro not found. Connect the keyboard over USB."
         case .openFailed(let code):
             return String(format: "Couldn't open the Apex Pro (0x%08X). Quit SteelSeries GG if it's running.", UInt32(bitPattern: code))
+        case .disconnected:
+            return "Apex Pro disconnected. Playback resumes when it's plugged back in."
         case .writeFailed(let code):
             return String(format: "Failed to send data to the Apex Pro (0x%08X).", UInt32(bitPattern: code))
         }
@@ -126,6 +130,20 @@ nonisolated final class ApexProController: @unchecked Sendable {
         device = match
     }
 
+    /// True if the keyboard is still on the USB bus. A fresh manager is used because an unplugged
+    /// device's handle stays "valid" until a write fails, and a write may never come (static/off modes).
+    func isPresent() -> Bool {
+        let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(m, [
+            kIOHIDVendorIDKey: ApexProtocol.vendorID,
+            kIOHIDProductIDKey: ApexProtocol.productID,
+        ] as CFDictionary)
+        _ = IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))
+        defer { IOHIDManagerClose(m, IOOptionBits(kIOHIDOptionsTypeNone)) }
+        guard let devices = IOHIDManagerCopyDevices(m) as? Set<IOHIDDevice> else { return false }
+        return devices.contains { intProperty($0, kIOHIDPrimaryUsagePageKey) == ApexProtocol.usagePage }
+    }
+
     func disconnect() {
         lock.lock(); defer { lock.unlock() }
         if let device { IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone)) }
@@ -140,9 +158,14 @@ nonisolated final class ApexProController: @unchecked Sendable {
             IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, 0, $0.baseAddress!, report.count)
         }
         guard result == kIOReturnSuccess else {
-            if result == kIOReturnNotAttached {
+            // Unplugging reports kIOReturnNoDevice (0xE00002D8) or kIOReturnNotAttached (0xE00002D9).
+            // Drop the dead handle either way so the next connect() opens the keyboard afresh;
+            // keeping it is what left the app showing "connected" and never recovering on replug.
+            let gone = result == kIOReturnNoDevice || result == kIOReturnNotAttached || result == kIOReturnNotOpen
+            if gone {
                 IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
                 self.device = nil
+                throw ApexError.disconnected
             }
             throw ApexError.writeFailed(result)
         }
@@ -159,7 +182,14 @@ nonisolated final class ApexProController: @unchecked Sendable {
         let result = report.withUnsafeBufferPointer {
             IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, $0.baseAddress!, report.count)
         }
-        guard result == kIOReturnSuccess else { throw ApexError.writeFailed(result) }
+        guard result == kIOReturnSuccess else {
+            if result == kIOReturnNoDevice || result == kIOReturnNotAttached {
+                IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+                self.device = nil
+                throw ApexError.disconnected
+            }
+            throw ApexError.writeFailed(result)
+        }
     }
 
     private func intProperty(_ device: IOHIDDevice, _ key: String) -> Int? {

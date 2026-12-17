@@ -45,6 +45,8 @@ final class ApexGifController {
     private var gifCache: (url: URL, gif: GifAnimation)?
     private var prepareTask: Task<Void, Never>?
     private var oledWasActive = false
+    /// Playback was running when the keyboard went away; restart it when it comes back.
+    private var resumeOnReconnect = false
 
     init() {
         player = ApexGifPlayer(device: device)
@@ -74,8 +76,13 @@ final class ApexGifController {
                 try? await Task.sleep(for: .seconds(3))
                 guard let self else { return }
                 self.ggRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.steelseries.SteelSeries-GG").isEmpty
-                guard !self.isConnected else { continue }
+                if self.isConnected {
+                    // A write error catches an unplug while playing; this catches it while idle.
+                    if !self.device.isPresent() { self.handleDisconnect() }
+                    continue
+                }
                 self.connect()
+                if self.isConnected && self.resumeOnReconnect { self.resumeOnReconnect = false; self.play() }
             }
         }
     }
@@ -197,9 +204,11 @@ final class ApexGifController {
         player.setSpeed(gifSpeed)
         player.start(oled: oledFrames, keys: keySource()) { [weak self] error in
             Task { @MainActor in
-                self?.isPlaying = false
-                self?.isConnected = self?.device.isConnected ?? false
-                self?.message = error.localizedDescription
+                guard let self else { return }
+                self.isPlaying = false
+                self.isConnected = self.device.isConnected
+                if !self.isConnected { self.resumeOnReconnect = true }
+                self.message = error.localizedDescription
             }
         }
         isPlaying = true
@@ -211,6 +220,17 @@ final class ApexGifController {
         oledWasActive = false
         isPlaying = false
         persist()
+    }
+
+    /// The keyboard was unplugged: stop the player, drop the handle, and remember to resume on replug.
+    private func handleDisconnect() {
+        if isPlaying { resumeOnReconnect = true }
+        player.stop(restore: false)
+        device.disconnect()
+        isPlaying = false
+        isConnected = false
+        oledWasActive = false
+        message = ApexError.disconnected.localizedDescription
     }
 
     func reconnect() {
