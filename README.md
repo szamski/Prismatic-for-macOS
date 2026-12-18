@@ -4,7 +4,7 @@
 
 # Prismatic for macOS
 
-### Control your **SteelSeries Arena 7** RGB from the macOS menu bar — no SteelSeries GG required.
+### Control your **SteelSeries Arena 7** speakers and **Apex Pro** keyboard from the macOS menu bar — no SteelSeries GG required.
 
 [![Build](https://img.shields.io/github/actions/workflow/status/szamski/Prismatic-for-macOS/ci.yml?style=flat-square&logo=github&label=build)](https://github.com/szamski/Prismatic-for-macOS/actions/workflows/ci.yml)
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://www.apple.com/macos/)
@@ -22,6 +22,9 @@ Prismatic is a tiny, native macOS menu-bar app that drives the RGB lighting on
 **SteelSeries Arena 7** speakers **directly over USB HID** — so you don't need the
 heavy SteelSeries GG suite running in the background. Pick left/right colors, pull a
 palette straight from your wallpaper, dim, and toggle — all from the menu bar.
+
+It also drives the **SteelSeries Apex Pro** keyboard: per-key lighting effects (Single color,
+Breathe, ColorShift) and an animated GIF on its OLED display.
 
 <div align="center">
 
@@ -61,9 +64,11 @@ Download the latest **[`Prismatic.dmg`](https://github.com/szamski/Prismatic-for
 
 ## Usage
 
-1. Connect the **Arena 7 over USB** (lighting is USB-only — Bluetooth won't do it).
+1. Connect the **Arena 7** and/or **Apex Pro over USB** (lighting is USB-only — Bluetooth won't do it).
 2. **Quit SteelSeries GG** if it's running (both can't own the device at once).
 3. Launch Prismatic — the menu-bar icon appears. Pick colors, brightness, done.
+
+Only connected devices are listed; turn on *Show Disconnected Devices* in the footer to see the rest.
 
 ## How it works
 
@@ -98,6 +103,9 @@ connected (toggle *Show Disconnected Devices* in the footer to always show it).
   *GIF speed* slider skips frames above 1× instead of writing faster. Frame delays of 10 ms or less are read
   as 100 ms, like browsers do. The cap exists because OLED and key reports sent less than a few ms apart make
   the OLED flash, so the player keeps them at least 15 ms apart.
+- **Unplug / replug** — unplugging is detected within a few seconds and the menu shows the keyboard as
+  disconnected; when it comes back, playback restarts by itself (retrying every second until the keyboard
+  accepts writes). If it was stopped, it stays stopped.
 - **Play / Stop** — Stop returns the keyboard to its own profile. Quit **SteelSeries GG** first — it redraws the OLED
 and keys itself. Stopping (or quitting Prismatic) blanks the OLED and hands the keys back to the
 keyboard's own profile.
