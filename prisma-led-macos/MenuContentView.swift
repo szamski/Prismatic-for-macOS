@@ -2,24 +2,47 @@ import SwiftUI
 
 struct MenuContentView: View {
     @Bindable var controller: LEDController
+    @Bindable var apex: ApexGifController
+    /// By default only devices that are actually connected get a section.
+    @AppStorage("prisma.showDisconnected") private var showDisconnected = false
+
+    private var showArena: Bool { showDisconnected || controller.status == .connected }
+    private var showApex: Bool { showDisconnected || apex.isConnected }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            
-            titleBar
-            
-            sectionDivider
 
-            if controller.status == .disconnected {
-                connectionBanner
+            Text("Prismatic for macOS")
+                .font(.system(size: 12).bold())
+                .foregroundStyle(.primary.opacity(0.6))
+
+            if showArena {
+                sectionDivider
+
+                arenaTitleRow
+
+                if controller.status == .disconnected {
+                    connectionBanner
+                }
+
+                brightnessControl
+
+                sectionDivider
+
+                colorsSection
             }
-            
 
-            brightnessControl
+            if showApex {
+                sectionDivider
 
-            sectionDivider
+                apexSection
+            }
 
-            colorsSection
+            if !showArena && !showApex {
+                sectionDivider
+
+                noDevicesView
+            }
 
             sectionDivider
 
@@ -36,13 +59,8 @@ struct MenuContentView: View {
 
     // MARK: - Title
 
-    private var titleBar: some View {
+    private var arenaTitleRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Prismatic for macOS")
-                .font(.system(size: 12).bold())
-                .foregroundStyle(.primary.opacity(0.6))
-                .padding(.bottom, 3)
-
             HStack(spacing: 10) {
                 Image("arena7")
                     .resizable()
@@ -60,6 +78,22 @@ struct MenuContentView: View {
                     .labelsHidden()
                     .help(controller.isOn ? "Turn lighting off" : "Turn lighting on")
             }
+        }
+    }
+
+    private var noDevicesView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("No supported devices found")
+                .font(.headline)
+            Text("Connect an Arena 7 or Apex Pro over USB. Quit SteelSeries GG if it's running.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Scan Again") {
+                controller.reconnect()
+                apex.reconnect()
+            }
+            .controlSize(.small)
         }
     }
 
@@ -224,10 +258,253 @@ struct MenuContentView: View {
         
     }
 
+
+    // MARK: - Apex Pro (key lighting effects + GIF on OLED)
+
+    private var apexSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Apex Pro")
+                    .font(.system(size: 12).bold())
+                    .foregroundStyle(.primary.opacity(0.6))
+                Spacer()
+                Circle()
+                    .fill(apex.isConnected ? Color.green : Color.red)
+                    .frame(width: 7, height: 7)
+                Text(apex.isConnected ? "Connected" : "Not found")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 6)
+
+            if apex.ggRunning {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("SteelSeries GG is running. It also controls the keyboard and can override Prismatic or leave the lighting stuck. Quit GG first.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+            }
+
+            apexKeyLighting
+
+            Divider()
+
+            apexOLED
+
+            HStack {
+                Button {
+                    apex.togglePlayback()
+                } label: {
+                    HStack(spacing: 6) {
+                        if apex.isPreparing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: apex.isPlaying ? "stop.fill" : "play.fill")
+                        }
+                        Text(apex.isPlaying ? "Stop (restore keyboard)" : "Play")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 4))
+                .controlSize(.large)
+                .disabled(!apex.isPlaying && !apex.canPlay)
+
+                if !apex.isConnected {
+                    Button("Reconnect") { apex.reconnect() }
+                        .controlSize(.large)
+                }
+            }
+
+            if let message = apex.message {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var apexKeyLighting: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Key lighting").font(.body)
+                Spacer()
+                Picker("", selection: $apex.keyMode) {
+                    ForEach(ApexKeyMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+            }
+
+            if apex.keyMode.usesColors {
+                HStack {
+                    Text("Preset").font(.body)
+                    Spacer()
+                    Menu("Choose…") {
+                        ForEach(ApexPreset.all) { preset in
+                            Button(preset.name) { apex.applyPreset(preset) }
+                        }
+                    }
+                    .fixedSize()
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(0..<apex.stopCount, id: \.self) { i in
+                        Button {
+                            apex.selectedStop = i
+                        } label: {
+                            Circle()
+                                .fill(apex.stopColor(i))
+                                .frame(width: 22, height: 22)
+                                .overlay(Circle().strokeBorder(.white.opacity(0.35)))
+                                .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: apex.selectedStop == i ? 2.5 : 0).padding(-3))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Edit this color")
+                    }
+                    Spacer()
+                    if apex.keyMode != .single {
+                        Button { apex.removeStop() } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.plain)
+                            .disabled(apex.effect.stops.count <= 1)
+                            .help("Remove selected color")
+                        Button { apex.addStop() } label: { Image(systemName: "plus.circle") }
+                            .buttonStyle(.plain)
+                            .disabled(apex.effect.stops.count >= 6)
+                            .help("Add a color")
+                    }
+                }
+
+                InlineColorPicker(color: Binding(
+                    get: { apex.stopColor(apex.selectedStop) },
+                    set: { apex.setStopColor($0, at: apex.selectedStop) }
+                ))
+                .id("\(apex.selectedStop)-\(apex.keyMode == .single)")
+
+                if apex.keyMode == .colorShift {
+                    HStack {
+                        Text("Direction").font(.body)
+                        Spacer()
+                        Picker("", selection: $apex.effect.direction) {
+                            ForEach(ApexDirection.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    labeledSlider("Size", value: $apex.effect.size)
+                }
+                if apex.keyMode != .single {
+                    labeledSlider("Speed", value: $apex.effect.speed)
+                }
+                labeledSlider("Brightness", value: $apex.effect.brightness, range: 0.05...1)
+            }
+
+            if apex.keyMode == .gif {
+                labeledSlider("Brightness", value: $apex.render.keyBrightness, range: 0.05...1)
+            }
+        }
+    }
+
+    private var apexOLED: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("GIF on OLED", isOn: $apex.useOLED)
+                .toggleStyle(.checkbox)
+
+            if apex.needsGIF {
+                Button {
+                    apex.chooseGIF()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo.stack")
+                        Text(apex.gifName ?? "Choose GIF…")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.roundedRectangle(radius: 4))
+                .controlSize(.large)
+
+                if apex.useOLED, let preview = apex.preview {
+                    Image(nsImage: preview)
+                        .interpolation(.none)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.white.opacity(0.2)))
+                        .help("Preview of the first OLED frame")
+                }
+
+                HStack {
+                    Text("Fit").font(.body)
+                    Spacer()
+                    Picker("", selection: $apex.render.fit) {
+                        ForEach(ApexFit.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+
+                HStack(spacing: 8) {
+                    Text("GIF speed")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 70, alignment: .leading)
+                    Slider(value: $apex.gifSpeed, in: 0.25...3)
+                    Button(String(format: "%.2g×", apex.gifSpeed)) { apex.gifSpeed = 1 }
+                        .buttonStyle(.plain)
+                        .font(.caption.monospacedDigit())
+                        .frame(width: 34, alignment: .trailing)
+                        .help("Reset to 1×")
+                }
+
+                if apex.useOLED {
+                    HStack(spacing: 14) {
+                        Toggle("Dither", isOn: $apex.render.dither)
+                        Toggle("Invert", isOn: $apex.render.invert)
+                        Spacer()
+                    }
+                    .toggleStyle(.checkbox)
+                    labeledSlider("OLED level", value: $apex.render.threshold, range: 0.1...0.9)
+                }
+            }
+        }
+    }
+
+    private func labeledSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = 0...1) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 70, alignment: .leading)
+            Slider(value: value, in: range)
+        }
+    }
+
     // MARK: - Footer (menu-style rows)
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 1) {
+            if let message = controller.loginItemMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
+            }
+
             if let message = controller.updateMessage {
                 Text(message)
                     .font(.caption)
@@ -237,6 +514,9 @@ struct MenuContentView: View {
                     .padding(.bottom, 4)
             }
 
+            MenuRow(title: "Show Disconnected Devices", isChecked: showDisconnected) {
+                showDisconnected.toggle()
+            }
             MenuRow(title: "Start with System", isChecked: controller.launchAtLogin) {
                 controller.launchAtLogin.toggle()
             }
@@ -306,14 +586,14 @@ private func previewController(
 }
 
 #Preview("Connected") {
-    MenuContentView(controller: previewController())
+    MenuContentView(controller: previewController(), apex: ApexGifController())
 }
 
 #Preview("Disconnected") {
-    MenuContentView(controller: previewController(status: .disconnected, palette: false))
+    MenuContentView(controller: previewController(status: .disconnected, palette: false), apex: ApexGifController())
 }
 
 #Preview("Off") {
-    MenuContentView(controller: previewController(on: false))
+    MenuContentView(controller: previewController(on: false), apex: ApexGifController())
 }
 #endif
