@@ -4,7 +4,7 @@ import AppKit
 import UniformTypeIdentifiers
 import os
 
-private let apexLog = Logger(subsystem: "2.szamowski.prismledmacos", category: "apex")
+private let apexLog = Logger(subsystem: "szamowski.prismledmacos", category: "apex")
 
 private struct ApexSettings: Codable {
     var gifPath: String?
@@ -85,12 +85,7 @@ final class ApexGifController {
                     if !self.device.isPresent() { self.handleDisconnect() }
                     continue
                 }
-                self.connect()
-                if self.isConnected && self.resumeOnReconnect {
-                    apexLog.notice("keyboard back; resuming playback")
-                    self.resumeOnReconnect = false
-                    self.play()
-                }
+                self.connectAndResume()
             }
         }
     }
@@ -201,7 +196,9 @@ final class ApexGifController {
     func play() {
         if needsGIF && prepared == nil && gifURL != nil { prepare(thenPlay: true); return }
         if !isConnected { connect() }
-        guard isConnected else { return }
+        // Not plugged in yet (e.g. at launch): start as soon as it shows up.
+        guard isConnected else { resumeOnReconnect = true; return }
+        resumeOnReconnect = false
         message = nil
 
         let oledFrames = useOLED ? prepared?.frames : nil
@@ -232,6 +229,7 @@ final class ApexGifController {
         player.stop(restore: true, oled: true, keys: true)
         oledWasActive = false
         isPlaying = false
+        resumeOnReconnect = false
         persist()
     }
 
@@ -248,7 +246,14 @@ final class ApexGifController {
 
     func reconnect() {
         device.disconnect()
+        connectAndResume()
+    }
+
+    private func connectAndResume() {
         connect()
+        guard isConnected, resumeOnReconnect else { return }
+        apexLog.notice("keyboard back; resuming playback")
+        play()
     }
 
     func shutdown() {
@@ -318,6 +323,9 @@ final class ApexGifController {
         let options = render
         let cached = gifCache?.url == url ? gifCache?.gif : nil
         prepareTask = Task { [weak self] in
+            // Dragging a slider calls this on every tick; only convert once it settles.
+            if cached != nil { try? await Task.sleep(for: .milliseconds(150)) }
+            guard !Task.isCancelled else { return }
             let result: Result<(GifAnimation, ApexPreparedAnimation), Error> = await Task.detached(priority: .userInitiated) {
                 do {
                     let gif = try cached ?? GifAnimation.load(url: url)
@@ -367,7 +375,7 @@ final class ApexGifController {
 
     private func persist() {
         guard !isConfiguring, !isPreview else { return }
-        let s = ApexSettings(gifPath: gifURL?.path, useOLED: useOLED, keyMode: keyMode, effect: effect, wasPlaying: isPlaying, render: render, gifSpeed: gifSpeed)
+        let s = ApexSettings(gifPath: gifURL?.path, useOLED: useOLED, keyMode: keyMode, effect: effect, wasPlaying: isPlaying || resumeOnReconnect, render: render, gifSpeed: gifSpeed)
         if let data = try? JSONEncoder().encode(s) { UserDefaults.standard.set(data, forKey: defaultsKey) }
     }
 

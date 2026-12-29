@@ -95,13 +95,8 @@ nonisolated enum ApexProtocol {
 
 /// Opens the Apex Pro vendor interface and writes raw feature reports. Thread-safe.
 nonisolated final class ApexProController: @unchecked Sendable {
-    private var manager: IOHIDManager
     private var device: IOHIDDevice?
     private let lock = NSLock()
-
-    init() {
-        manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-    }
 
     var isConnected: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -111,37 +106,27 @@ nonisolated final class ApexProController: @unchecked Sendable {
     func connect() throws {
         lock.lock(); defer { lock.unlock() }
         if device != nil { return }
-        // A manager that isn't attached to a run loop never sees later hot-plugs, so use a fresh one per attempt.
-        IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-        manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        IOHIDManagerSetDeviceMatching(manager, nil)
-        _ = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-        guard let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> else {
-            throw ApexError.notFound
-        }
-        let match = devices.first {
-            intProperty($0, kIOHIDVendorIDKey) == ApexProtocol.vendorID
-                && intProperty($0, kIOHIDProductIDKey) == ApexProtocol.productID
-                && intProperty($0, kIOHIDPrimaryUsagePageKey) == ApexProtocol.usagePage
-        }
-        guard let match else { throw ApexError.notFound }
+        guard let match = Self.findInterface() else { throw ApexError.notFound }
         let result = IOHIDDeviceOpen(match, IOOptionBits(kIOHIDOptionsTypeNone))
         guard result == kIOReturnSuccess else { throw ApexError.openFailed(result) }
         device = match
     }
 
-    /// True if the keyboard is still on the USB bus. A fresh manager is used because an unplugged
-    /// device's handle stays "valid" until a write fails, and a write may never come (static/off modes).
-    func isPresent() -> Bool {
-        let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        IOHIDManagerSetDeviceMatching(m, [
+    /// True if the keyboard is still on the USB bus. An unplugged device's handle stays "valid" until
+    /// a write fails, and a write may never come (static/off modes).
+    func isPresent() -> Bool { Self.findInterface() != nil }
+
+    /// Finds the Apex Pro vendor interface without opening the manager, so polling never touches
+    /// other keyboards or input devices. A manager without a run loop never sees later hot-plugs,
+    /// so a fresh one is used per lookup.
+    private static func findInterface() -> IOHIDDevice? {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(manager, [
             kIOHIDVendorIDKey: ApexProtocol.vendorID,
             kIOHIDProductIDKey: ApexProtocol.productID,
+            kIOHIDPrimaryUsagePageKey: ApexProtocol.usagePage,
         ] as CFDictionary)
-        _ = IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))
-        defer { IOHIDManagerClose(m, IOOptionBits(kIOHIDOptionsTypeNone)) }
-        guard let devices = IOHIDManagerCopyDevices(m) as? Set<IOHIDDevice> else { return false }
-        return devices.contains { intProperty($0, kIOHIDPrimaryUsagePageKey) == ApexProtocol.usagePage }
+        return (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.first
     }
 
     func disconnect() {
@@ -190,9 +175,5 @@ nonisolated final class ApexProController: @unchecked Sendable {
             }
             throw ApexError.writeFailed(result)
         }
-    }
-
-    private func intProperty(_ device: IOHIDDevice, _ key: String) -> Int? {
-        (IOHIDDeviceGetProperty(device, key as CFString) as? NSNumber)?.intValue
     }
 }
