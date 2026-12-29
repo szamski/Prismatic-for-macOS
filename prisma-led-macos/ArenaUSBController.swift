@@ -57,12 +57,7 @@ final class ArenaUSBController {
     private static let reportID: CFIndex = 0x06
     private static let reportLength = 64
 
-    private let manager: IOHIDManager
     private var device: IOHIDDevice?
-
-    init() {
-        manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-    }
 
     var isConnected: Bool { device != nil }
 
@@ -72,6 +67,8 @@ final class ArenaUSBController {
         // Match only the Arena 7 vendor interface so the HID manager never touches
         // keyboards or other input devices. Opening the manager isn't needed for
         // enumeration; IOHIDManagerCopyDevices works with just the matching set.
+        // A manager without a run loop never sees later hot-plugs, so use a fresh one per attempt.
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         IOHIDManagerSetDeviceMatching(manager, [
             kIOHIDVendorIDKey: Self.vendorID,
             kIOHIDProductIDKey: Self.productID,

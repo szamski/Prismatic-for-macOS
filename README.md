@@ -4,7 +4,7 @@
 
 # Prismatic for macOS
 
-### Control your **SteelSeries Arena 7** RGB from the macOS menu bar — no SteelSeries GG required.
+### Control your **SteelSeries Arena 7** speakers and **Apex Pro** keyboard from the macOS menu bar — no SteelSeries GG required.
 
 [![Build](https://img.shields.io/github/actions/workflow/status/szamski/Prismatic-for-macOS/ci.yml?style=flat-square&logo=github&label=build)](https://github.com/szamski/Prismatic-for-macOS/actions/workflows/ci.yml)
 [![macOS](https://img.shields.io/badge/macOS-14%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://www.apple.com/macos/)
@@ -23,6 +23,9 @@ Prismatic is a tiny, native macOS menu-bar app that drives the RGB lighting on
 heavy SteelSeries GG suite running in the background. Pick left/right colors, pull a
 palette straight from your wallpaper, dim, and toggle — all from the menu bar.
 
+It also drives the **SteelSeries Apex Pro** keyboard: per-key lighting effects (Single color,
+Breathe, ColorShift) and an animated GIF on its OLED display.
+
 <div align="center">
 
 <img src="demo.gif" width="320" alt="Prismatic in action" />
@@ -36,6 +39,8 @@ palette straight from your wallpaper, dim, and toggle — all from the menu bar.
 - **Hardware brightness** and instant **on/off**
 - **Custom inline color picker** — works right inside the menu (no clunky system panels)
 - **No SteelSeries GG needed** — talks to the speakers directly over USB
+- **Apex Pro key effects** — Single color, Breathe and ColorShift (multi-color gradient with direction, size, speed) plus presets, like GG's Prism
+- **Apex Pro GIF player** — play any GIF on the keyboard's OLED and/or spread it across the per-key RGB (see [Apex Pro](#apex-pro-key-effects-and-gif-on-oled))
 - **Launch at login**, built-in **update check**, ~1 MB native SwiftUI app
 
 ## Why?
@@ -59,9 +64,11 @@ Download the latest **[`Prismatic.dmg`](https://github.com/szamski/Prismatic-for
 
 ## Usage
 
-1. Connect the **Arena 7 over USB** (lighting is USB-only — Bluetooth won't do it).
+1. Connect the **Arena 7** and/or **Apex Pro over USB** (lighting is USB-only — Bluetooth won't do it).
 2. **Quit SteelSeries GG** if it's running (both can't own the device at once).
 3. Launch Prismatic — the menu-bar icon appears. Pick colors, brightness, done.
+
+Only connected devices are listed; turn on *Show Disconnected Devices* in the footer to see the rest.
 
 ## How it works
 
@@ -79,6 +86,54 @@ byte 2…: 4 × zone        each zone = [R, G, B, 0x01, 0x1E, brightness(0…10)
 The protocol was recovered from a USBPcap capture of SteelSeries GG. See
 [`ArenaUSBController.swift`](prisma-led-macos/ArenaUSBController.swift) for the
 implementation and [`tools/`](tools/) for the HID diagnostic scripts used during RE.
+
+## Apex Pro: key effects and GIF on OLED
+
+The menu has an **Apex Pro** section (VID:PID `0x1038:0x1610`), shown only while the keyboard is
+connected (toggle *Show Disconnected Devices* in the footer to always show it).
+
+- **Key lighting**: *Off*, *Single color*, *Breathe*, *ColorShift* or *GIF*. Picking one applies it
+  immediately. Breathe/ColorShift take up to 6 color stops (edit with the inline picker); ColorShift
+  adds *Direction* (right/left/down/up/outward/inward), *Size* and *Speed*; presets fill in the stops.
+- **GIF on OLED**: choose a GIF (it's copied to `~/Library/Application Support/Prismatic/GIFs`, so it keeps working if the original moves) with a live *GIF speed* slider (0.25×–3×) and *Fit* / *Dither* / *Invert* / *OLED level* (the preview shows
+  the converted first frame). The GIF can also drive the key lighting (*Key lighting → GIF*).
+- **GIF frame rate**: author GIFs at **25 fps (40 ms per frame)** and **128×40**, white on black (the OLED is
+  1-bit; other sizes are scaled to fit). Playback is capped at 25 fps: frames closer than 40 ms are dropped
+  (the overall speed is kept), and while key lighting is also animating the OLED updates about 24×/s. The
+  *GIF speed* slider skips frames above 1× instead of writing faster. Frame delays of 10 ms or less are read
+  as 100 ms, like browsers do. The cap exists because OLED and key reports sent less than a few ms apart make
+  the OLED flash, so the player keeps them at least 15 ms apart.
+- **Unplug / replug** — unplugging is detected within a few seconds and the menu shows the keyboard as
+  disconnected; when it comes back, playback restarts by itself (retrying every second until the keyboard
+  accepts writes). If it was stopped, it stays stopped.
+- **Play / Stop** — Stop returns the keyboard to its own profile. Quit **SteelSeries GG** first — it redraws the OLED
+and keys itself. Stopping (or quitting Prismatic) blanks the OLED and hands the keys back to the
+keyboard's own profile.
+
+No app needed for a quick test:
+
+```sh
+swiftc -O tools/apex-gif/main.swift prisma-led-macos/ApexProController.swift \
+  prisma-led-macos/ApexGifRenderer.swift prisma-led-macos/ApexEffects.swift prisma-led-macos/ApexGifPlayer.swift -o apex-gif
+./apex-gif my.gif --fit fill --seconds 30     # --oled / --keys / --preview out.png also available
+./apex-gif --effect colorshift --preset neon  # also: single, breathe, off; --dir --size --speed --sample
+swift tools/apex-probe.swift                  # OLED border+diagonal test pattern, all keys blue
+```
+
+Wire format (UsagePage `0xFFC0`; HID **Feature** reports, no report ID, 642 bytes):
+
+```text
+OLED : [0x61][640 bytes][0x00]   128×40, 1 bit/pixel, row-major, MSB = leftmost pixel
+RGB  : [0x3A][count][ (keycode, R, G, B) × count ]   per-key; keycodes are USB HID usages
+back : Output report [0x3B, 0…] (64 bytes) returns lighting to the on-board profile
+```
+
+OLED format and orientation were verified on an Apex Pro; the RGB command follows OpenRGB's
+Apex driver. Code: [`ApexProController.swift`](prisma-led-macos/ApexProController.swift) (HID + wire
+format), [`ApexGifRenderer.swift`](prisma-led-macos/ApexGifRenderer.swift) (GIF → reports, key layout),
+[`ApexEffects.swift`](prisma-led-macos/ApexEffects.swift) (Single/Breathe/ColorShift engine + presets),
+[`ApexGifPlayer.swift`](prisma-led-macos/ApexGifPlayer.swift) (playback loop),
+[`ApexGifController.swift`](prisma-led-macos/ApexGifController.swift) (menu state).
 
 ## Build from source
 

@@ -4,13 +4,14 @@ import AppKit
 @main
 struct PrismaticApp: App {
     @State private var controller = LEDController()
+    @State private var apex = ApexGifController()
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContentView(controller: controller)
+            MenuContentView(controller: controller, apex: apex)
         } label: {
             Image(nsImage: Self.menuBarIcon)
-                .opacity(controller.status == .connected ? 1.0 : 0.45)
+                .opacity(controller.status == .connected || apex.isConnected ? 1.0 : 0.45)
         }
         .menuBarExtraStyle(.window)
     }
