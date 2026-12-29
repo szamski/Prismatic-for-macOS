@@ -57,33 +57,28 @@ final class ArenaUSBController {
     private static let reportID: CFIndex = 0x06
     private static let reportLength = 64
 
-    private var manager: IOHIDManager
     private var device: IOHIDDevice?
-
-    init() {
-        manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-    }
 
     var isConnected: Bool { device != nil }
 
     /// Finds and opens the Arena 7 vendor interface. Throws on failure.
     func connect() throws {
         if device != nil { return }
-        // A manager that isn't attached to a run loop never sees later hot-plugs, so use a fresh one per attempt.
-        IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-        manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        IOHIDManagerSetDeviceMatching(manager, nil)
-        _ = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        // Match only the Arena 7 vendor interface so the HID manager never touches
+        // keyboards or other input devices. Opening the manager isn't needed for
+        // enumeration; IOHIDManagerCopyDevices works with just the matching set.
+        // A manager without a run loop never sees later hot-plugs, so use a fresh one per attempt.
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(manager, [
+            kIOHIDVendorIDKey: Self.vendorID,
+            kIOHIDProductIDKey: Self.productID,
+            kIOHIDPrimaryUsagePageKey: Self.usagePage,
+        ] as CFDictionary)
 
-        guard let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> else {
+        guard let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>,
+              let match = devices.first else {
             throw ArenaError.notFound
         }
-        let match = devices.first { device in
-            intProperty(device, kIOHIDVendorIDKey) == Self.vendorID
-                && intProperty(device, kIOHIDProductIDKey) == Self.productID
-                && intProperty(device, kIOHIDPrimaryUsagePageKey) == Self.usagePage
-        }
-        guard let match else { throw ArenaError.notFound }
 
         let result = IOHIDDeviceOpen(match, IOOptionBits(kIOHIDOptionsTypeNone))
         guard result == kIOReturnSuccess else { throw ArenaError.openFailed(result) }
@@ -131,9 +126,5 @@ final class ArenaUSBController {
             IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, Self.reportID, buffer.baseAddress!, report.count)
         }
         guard result == kIOReturnSuccess else { throw ArenaError.writeFailed(result) }
-    }
-
-    private func intProperty(_ device: IOHIDDevice, _ key: String) -> Int? {
-        (IOHIDDeviceGetProperty(device, key as CFString) as? NSNumber)?.intValue
     }
 }
